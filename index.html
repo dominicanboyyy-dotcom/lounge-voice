@@ -674,10 +674,12 @@ async function setSend(o) {
 }
 function retune() { if (V.mine) for (const o of V.outs.values()) setSend(o); }
 async function addViewer(pid, m) {
-  const M = V.mine; dropOut(pid);
+  const M = V.mine, had = V.outs.get(pid);
+  if (had && typeof m.q === 'number' && had.q === m.q) { const c = had.pc; if (c && c.signalingState === 'have-local-offer' && c.localDescription) tell({ t: 'sdp', id: M.id, d: { type: 'offer', sdp: c.localDescription.sdp } }, pid); return; }
+  dropOut(pid);
   if (V.outs.size >= MAX_VIEWERS) return tell({ t: 'full', id: M.id }, pid);
   const dec = {}; for (const c of CODECS) { const d = m.dec && m.dec[c]; if (d && typeof d === 'object') dec[c] = { hw: d.hw === true, sm: d.sm === true }; }
-  const z = sent(), o = { pid, pc: null, ice: [], dec, codec: null, n: null, prev: null, bad: 0, born: Date.now(), vt: null, at: null };
+  const z = sent(), o = { pid, q: m.q, pc: null, ice: [], dec, codec: null, n: null, prev: null, bad: 0, born: Date.now(), vt: null, at: null };
   V.outs.set(pid, o);
   M.enc = await caps('enc', z.w, z.h, T.fps, bitsFor(z.w, z.h, T.fps, 'H264'));
   if (V.mine !== M || V.outs.get(pid) !== o) return;
@@ -725,7 +727,9 @@ async function ask(pid, L, i) {
   i.ui.say('Connecting to ' + L.name() + '\u2026');
   const dec = await caps('dec', L.w, L.h, L.f, bitsFor(L.w, L.h, L.f, 'H264'));
   if (V.lives.get(pid) !== L || L.in !== i) return;
-  tell({ t: 'watch', id: L.id, dec }, pid);
+  // A message can get lost while two people are still finding each other. If nothing at all came back, ask again with the same number: the other side then sends the same offer once more.
+  const q = i.q = Math.random(), send = () => { if (V.lives.get(pid) === L && L.in === i && i.q === q && !i.pc) tell({ t: 'watch', id: L.id, dec, q }, pid); };
+  send(); setTimeout(send, 3500); setTimeout(send, 7500);
   clearTimeout(i.timer); i.timer = setTimeout(() => { if (L.in === i && !i.got) again(pid, L, i); }, 12000);
 }
 function again(pid, L, i) {
